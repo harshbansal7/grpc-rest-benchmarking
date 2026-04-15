@@ -1,0 +1,43 @@
+syntax = "proto3";
+
+package meteorite;
+
+option go_package = "google.golang.org/grpc/examples/benchmark/pb/meteorite";
+
+// MeteoriteLandingService provides access to the meteorite landings dataset.
+service MeteoriteLandingService {
+  // GetLargePayload returns the full meteorite landings list (~1000 records).
+  rpc GetLargePayload(EmptyRequest) returns (MeteoriteLandingList);
+  // PostLargePayload accepts a full list and echoes back a status.
+  rpc PostLargePayload(MeteoriteLandingList) returns (StatusResponse);
+}
+
+message EmptyRequest {}
+
+message StatusResponse {
+  string status = 1;
+}
+
+message GeoLocation {
+  string type        = 1;
+  repeated double coordinates = 2;
+}
+
+// MeteoriteLanding mirrors the NASA meteorite landings open dataset.
+message MeteoriteLanding {
+  uint32      id        = 1;
+  string      name      = 2;
+  string      fall      = 3;
+  GeoLocation geolocation = 4;
+  double      mass      = 5;
+  string      nametype  = 6;
+  string      recclass  = 7;
+  double      reclat    = 8;
+  double      reclong   = 9;
+  // Unix timestamp representing the year of the landing.
+  int64       year_unix = 10;
+}
+
+message MeteoriteLandingList {
+  repeated MeteoriteLanding landings = 1;
+}

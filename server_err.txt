@@ -1,0 +1,5 @@
+2026/04/15 12:07:23 server: loaded 1000 landings  |  JSON 230.20 KB  |  Proto 95.54 KB
+2026/04/15 12:07:23 server: self-signed TLS certificate generated for localhost (valid 24 h)
+2026/04/15 12:07:23 server: HTTP/1.1 plaintext  listening on :8081
+2026/04/15 12:07:23 server: HTTP/2 + TLS (ALPN h2) listening on :8443
+2026/04/15 12:07:23 server: gRPC + TLS (ALPN h2) listening on :50052

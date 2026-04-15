@@ -1,0 +1,5 @@
+2026/04/15 12:16:00 server: loaded 1000 landings  |  JSON 230.20 KB  |  Proto 95.54 KB
+2026/04/15 12:16:00 server: self-signed TLS certificate generated for localhost (valid 24 h)
+2026/04/15 12:16:00 server: HTTP/1.1 plaintext  listening on :8081
+2026/04/15 12:16:00 server: HTTP/1.1: listen tcp :8081: bind: Only one usage of each socket address (protocol/network address/port) is normally permitted.
+exit status 1
