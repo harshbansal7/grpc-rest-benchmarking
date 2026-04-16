@@ -1,43 +1,51 @@
 # gRPC vs REST Benchmark (Go)
 
-A Go implementation of the transport comparison benchmark using the **NASA Meteorite Landings** dataset (~1 000 records, ~247 KB JSON / ~180 KB Protobuf).
+A Go implementation that compares four transport modes using the **NASA Meteorite Landings** dataset (~1 000 records, ~247 KB JSON / ~180 KB Protobuf).  
 
-Inspired by the .NET reference in `../RESTvsGRPC`, this project adds per-iteration metrics for **serialisation time**, **deserialisation time**, **network time**, and **wire payload size** across four transport modes.
+Inspired by the .NET reference in `../RESTvsGRPC`, this project benchmarks complete end‑to‑end latency and wire payload size across four transport modes.
+
+---
 
 ## Transport modes
 
-| Mode | Protocol | Encoding | Port |
-|---|---|---|---|
-| REST HTTP/1.1 JSON | HTTP/1.1 plaintext | JSON | 8081 |
-| REST HTTP/2 JSON | HTTP/2 cleartext (h2c) | JSON | 8082 |
-| REST HTTP/2 Protobuf | HTTP/2 cleartext (h2c) | Protocol Buffers | 8082 |
-| gRPC Protobuf | HTTP/2 (gRPC framing) | Protocol Buffers | 50052 |
+| Mode                     | Protocol      | Encoding | Port |
+|--------------------------|---------------|----------|------|
+| REST HTTP/1.1 JSON       | HTTP/1.1      | JSON     | 8081 |
+| REST HTTP/2 + TLS JSON   | HTTP/2 (TLS)  | JSON     | 8443 |
+| REST HTTP/2 + TLS Protobuf| HTTP/2 (TLS) | Protobuf | 8443 |
+| gRPC + TLS Protobuf      | gRPC (HTTP/2 TLS) | Protobuf | 50052 |
+
+---
 
 ## Metrics recorded per iteration
 
 | Metric | Description |
-|---|---|
-| `SerTime` | Time to `json.Marshal` / `proto.Marshal` the **request** body |
-| `NetworkTime` | Wall time from first byte sent → last byte received |
-| `DeserTime` | Time to `json.Unmarshal` / `proto.Unmarshal` the **response** body |
-| `TotalTime` | `SerTime + NetworkTime + DeserTime` |
-| `WireBytes` | Response body length in bytes (request body for POST) |
+|--------|-------------|
+| **Total** | Wall‑clock time from request start → first usable byte of the response. *Only this value is reported; serialization, network, and deserialization sub‑events are no longer broken out.* |
+| **Wire**  | Number of bytes sent on the wire for the request (POST bodies) or the response. For POSTs this is the size of the request payload; for GETs it is the size of the response body. |
 
-> **gRPC note:** gRPC handles serialisation internally.  
-> `SerTime` and `DeserTime` are approximated by running `proto.Marshal` /
-> `proto.Unmarshal` manually outside the call — the values are accurate
-> for the same data but not measured inside the gRPC stack.  
-> `WireBytes` is captured via a `grpc/stats` handler (`InPayload.WireLength`).
+> **Why no SerTime / DeserTime / NetworkTime?**  
+> At the user’s request those per‑component measurements were removed. The benchmark now focuses on *whole‑operation* latency and payload size only.
+
+---
+
+## Cache‑busting (UUID)
+
+To prevent any URL‑keyed or in‑memory cache from collapsing distinct runs into a single hit, every request carries a unique **16‑character hex UUID** (`rid=` for GET, `X-Request-ID` header for POST/gRPC). The server echoes this value back as `X-Request-ID` so you can verify each response is fresh.
+
+---
 
 ## Prerequisites
 
-- Go 1.21+
-- `protoc` (only needed to regenerate the proto files)
+- Go 1.21+  
+- `protoc` (only needed if you regenerate `.proto` files)
 
-```
+```bash
 go install google.golang.org/protobuf/cmd/protoc-gen-go@latest
 go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@latest
 ```
+
+---
 
 ## Quick start
 
@@ -49,10 +57,11 @@ go run ./server --data=data/meteorite_landings.json
 ```
 
 Expected output:
+
 ```
 server: loaded 1000 landings  |  JSON 246.94 KB  |  Proto 179.xx KB
 server: HTTP/1.1 listening on :8081
-server: HTTP/2 h2c listening on :8082
+server: HTTP/2 + TLS listening on :8443
 server: gRPC listening on :50052
 ```
 
@@ -60,48 +69,74 @@ server: gRPC listening on :50052
 
 ```bash
 cd examples/benchmark
-go run ./benchmark --warmup=5 --iterations=50
+go run ./benchmark --warmup=5 --iterations=50 --concurrency=4
 ```
 
-### Flags
+#### Flags
 
 | Flag | Default | Description |
-|---|---|---|
-| `--warmup` | `5` | Iterations discarded before measuring |
-| `--iterations` | `50` | Measured iterations per mode |
-| `--data` | `data/meteorite_landings.json` | Dataset path |
-| `--csv` | `benchmark_results.csv` | CSV output path (empty to skip) |
-| `--server` | `localhost` | Server hostname |
-| `--no-charts` | `false` | Skip [ntcharts](https://github.com/NimbleMarkets/ntcharts) braille graphs (CI / narrow terminals) |
+|------|---------|-------------|
+| `--warmup` | `5` | Sequential iterations discarded before measuring. |
+| `--iterations` | `50` | Measured iterations per mode. |
+| `--concurrency` | `1` | How many goroutines fire requests *simultaneously*. |
+| `--data` | `data/meteorite_landings.json` | Path to the JSON dataset. |
+| `--csv` | `benchmark_results.csv` | CSV output path (empty to skip). |
+| `--server` | `localhost` | Hostname of the server. |
+| `--no-charts` | `false` | Skip `ntcharts` braille graphs (CI / narrow terminals). |
+
+---
 
 ## CLI latency charts
 
-After the summary tables, the benchmark prints one **braille time-series** chart per mode (GET and POST sections) using [`ntcharts`](https://github.com/NimbleMarkets/ntcharts) (`linechart/timeserieslinechart`). The **Y** axis is end-to-end latency in milliseconds. The **X** axis uses a synthetic clock with **one second per iteration** (the library’s time axis has second resolution; iteration index still lines up 1:1 with each sample).
+After the summary tables, a braille time‑series chart is printed for each **operation** (`GET` and `POST`) using [`ntcharts`](https://github.com/NimbleMarkets/ntcharts).  
 
-Use `--no-charts` when stdout is not a Unicode-capable terminal or you only need the numeric table and CSV.
+- **X axis**: synthetic clock advancing 1 second per iteration (time‑resolution of the chart).  
+- **Y axis**: end‑to‑end latency in milliseconds.  
+
+Use `--no-charts` when stdout is not Unicode‑capable or you only need numeric results.
+
+---
 
 ## Fair comparison between modes
 
-The benchmark uses one shared `http.Client` per scheme (HTTP/1.1 and HTTPS/HTTP2). Without resetting, the **second** HTTPS mode (e.g. HTTP/2 + TLS Protobuf) could reuse the TCP+TLS+HTTP/2 connection built for the first (HTTP/2 + TLS JSON), making Protobuf look artificially fast on early iterations.
+The benchmark employs a fresh connection for every transport mode:
 
-Before **each** mode, the runner calls `http.Client.CloseIdleConnections()` so the next request establishes a **new** connection (warmup then amortizes handshake within that mode only). For gRPC, the client is **closed and redialed** before each gRPC benchmark so POST does not reuse GET’s HTTP/2 connection.
+- **HTTP/1.1 & HTTP/2+TLS**: `http.Client.CloseIdleConnections()` is called before each mode so the next request builds a *new* TCP+TLS+HTTP/2 session.  
+- **gRPC**: the client connection is closed and redialed before each gRPC benchmark so POST never reuses GET’s HTTP/2 stream.
+
+This guarantees that early‑mode handshakes cannot be amortised across later modes.
+
+---
 
 ## Sample output
 
 ```
-  GET large payload  |  1000 records  |  50 measured iterations
+GET large payload  |  1000 records  |  50 iterations  |  concurrency 4
 
-╔══════════════════════════╦════════════╦════════════╦════════════╦════════════╦════════════╦════════════╦═══════════╗
-║ Mode                     ║ Mean Total ║ p50 Total  ║ p95 Total  ║ Mean Net   ║ Mean Ser   ║ Mean Deser ║ Wire Size ║
-╠══════════════════════════╬════════════╬════════════╬════════════╬════════════╬════════════╬════════════╬═══════════╣
-║ HTTP/1.1  JSON           ║  12.34 ms  ║  11.20 ms  ║  18.50 ms  ║   9.20 ms  ║   0.00 ms  ║   3.14 ms  ║ 246.94 KB ║
-║ HTTP/2    JSON           ║  10.12 ms  ║   9.80 ms  ║  14.20 ms  ║   7.80 ms  ║   0.00 ms  ║   2.32 ms  ║ 246.94 KB ║
-║ HTTP/2    Protobuf       ║   8.45 ms  ║   8.10 ms  ║  11.40 ms  ║   7.20 ms  ║   0.00 ms  ║   1.25 ms  ║ 179.xx KB ║
-║ gRPC      Protobuf       ║   7.92 ms  ║   7.60 ms  ║  10.20 ms  ║   6.90 ms  ║   0.05 ms  ║   1.02 ms  ║ 179.xx KB ║
-╚══════════════════════════╩════════════╩════════════╩════════════╩════════════╩════════════╩════════════╩═══════════╝
+╔═════════════════════════════════════╦════════════╦════════════╦════════════╦════════════╦════════════╦═══════════╗
+║ Mode                               ║ Mean Total ║ p50 Total  ║ p95 Total  ║ Min        ║ Max        ║ Wire Size ║
+╠═════════════════════════════════════╬════════════╬════════════╬════════════╬════════════╬════════════╬═══════════╣
+║ HTTP/1.1  JSON                     ║  7.23 ms   ║  7.09 ms   ║  8.68 ms   ║  5.78 ms   ║  9.48 ms   ║ 230.20 KB ║
+║ HTTP/2+TLS JSON                    ║  7.17 ms   ║  7.21 ms   ║  7.41 ms   ║  6.66 ms   ║  7.41 ms   ║ 230.20 KB ║
+║ HTTP/2+TLS Protobuf                ║  2.98 ms   ║  2.27 ms   ║  3.86 ms   ║  2.27 ms   ║  3.86 ms   ║ 95.54 KB  ║
+║ gRPC+TLS Protobuf                  ║  2.80 ms   ║  2.64 ms   ║  3.51 ms   ║  2.64 ms   ║  3.51 ms   ║ 95.54 KB  ║
+╚═════════════════════════════════════╩════════════╩════════════╩════════════╩════════════╩════════════╩═══════════╝
+
+POST large payload  |  1000 records  |  50 iterations  |  concurrency 4
+
+╔═════════════════════════════════════╦════════════╦════════════╦════════════╦════════════╦════════════╦═══════════╗
+║ Mode                               ║ Mean Total ║ p50 Total  ║ p95 Total  ║ Min        ║ Max        ║ Wire Size ║
+╠═════════════════════════════════════╬════════════╬════════════╬════════════╬════════════╬════════════╬═══════════╣
+║ HTTP/1.1  JSON                     ║  7.64 ms   ║  6.55 ms   ║  9.48 ms   ║  5.98 ms   ║  9.48 ms   ║ 230.20 KB ║
+║ HTTP/2+TLS JSON                    ║  8.81 ms   ║  8.55 ms   ║  9.24 ms   ║  8.02 ms   ║  9.24 ms   ║ 230.20 KB ║
+║ HTTP/2+TLS Protobuf                ║  2.83 ms   ║  3.26 ms   ║  3.31 ms   ║  1.60 ms   ║  3.31 ms   ║ 95.54 KB  ║
+║ gRPC+TLS Protobuf                  ║  3.00 ms   ║  2.71 ms   ║  3.29 ms   ║  2.71 ms   ║  3.29 ms   ║ 95.54 KB  ║
+╚════════════════════════════════════╩════════════╩════════════╩════════════╩════════════╩════════════╩═══════════╝
 ```
 
-Results are also written to `benchmark_results.csv` for charting.
+All times are **end‑to‑end**; latency values are displayed in milliseconds, and wire size is shown in a human‑readable format (B, KB, MB).
+
+---
 
 ## Regenerating the protobuf files
 
@@ -113,6 +148,8 @@ protoc --proto_path=proto \
   proto/meteorite.proto
 ```
 
+---
+
 ## Project structure
 
 ```
@@ -120,20 +157,20 @@ benchmark/
 ├── go.mod
 ├── README.md
 ├── data/
-│   └── meteorite_landings.json       # NASA open dataset (~1 000 records)
+│   └── meteorite_landings.json                # NASA open dataset (~1 000 records)
 ├── proto/
-│   └── meteorite.proto               # Protobuf schema
+│   └── meteorite.proto                        # Protobuf schema
 ├── pb/
 │   └── meteorite/
-│       ├── meteorite.pb.go           # Generated message types
-│       └── meteorite_grpc.pb.go      # Generated service stubs
+│       ├── meteorite.pb.go                   # Generated message types
+│       └── meteorite_grpc.pb.go              # Generated service stubs
 ├── internal/
 │   ├── model/
-│   │   └── meteorite.go              # JSON-compatible Go structs
+│   │   └── meteorite.go                     # JSON‑compatible Go structs
 │   └── loader/
-│       └── loader.go                 # JSON loading + proto conversion
+│       └── loader.go                        # JSON loading + proto conversion
 ├── server/
-│   └── main.go                       # HTTP/1.1 + HTTP/2 + gRPC servers
+│   └── main.go                               # HTTP/1.1 + HTTP/2 + gRPC servers
 └── benchmark/
-    └── main.go                       # Benchmark runner + metrics output
+    └── main.go                               # Benchmark runner + metrics output
 ```
